@@ -3,6 +3,7 @@ add_library(aurora_gx STATIC
         lib/gfx/common.cpp
         lib/gfx/native_geometry.cpp
         lib/gfx/native_scene_feedback.cpp
+        lib/gfx/post_fx.cpp
         lib/gfx/native_texture.cpp
         lib/gfx/depth_peek.cpp
         lib/gfx/efb_ram_copy.cpp
