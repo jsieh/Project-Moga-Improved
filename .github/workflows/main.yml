@@ -23,7 +23,6 @@ env:
   SDL3_VERSION: "3.4.4"
   OPENSSL_VERSION: "3.0.15"
   LLVM_MINGW_VERSION: "20250709"
-  DOTNET_BIN: dotnet
 
 jobs:
   # ---------------------------------------------------------------- Android
@@ -43,6 +42,15 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+
+      - name: Set DOTNET_BIN
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOTNET_PATH="$(command -v dotnet)"
+          test -x "$DOTNET_PATH"
+          echo "DOTNET_BIN=$DOTNET_PATH" >> "$GITHUB_ENV"
+          echo "Using .NET executable: $DOTNET_PATH"
 
       - name: Build Translator CLI
         run: |
@@ -160,6 +168,15 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      - name: Set DOTNET_BIN
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOTNET_PATH="$(command -v dotnet)"
+          test -x "$DOTNET_PATH"
+          echo "DOTNET_BIN=$DOTNET_PATH" >> "$GITHUB_ENV"
+          echo "Using .NET executable: $DOTNET_PATH"
+
       - name: Build Translator CLI
         run: |
           set -euo pipefail
@@ -186,7 +203,7 @@ jobs:
           mkdir -p /tmp/angle "$MH3_ANGLE_DIR"
           gh release download --repo mmozeiko/build-angle --pattern 'angle-x64-*.zip' --dir /tmp/angle
           unzip -q /tmp/angle/angle-x64-*.zip -d "$MH3_ANGLE_DIR"
-          if [ ! -d "$MH3_ANGLE_DIR/bin" ] && [ "$(ls "$MH3_ANGLE_DIR" | wc -l)" = 1 ]; then
+          if [ ! -d "$MH3_ANGLE_DIR/bin" ] && [ "$(ls "$MH3_ANGLE_DIR" | wc -l)" = "1" ]; then
             inner="$MH3_ANGLE_DIR/$(ls "$MH3_ANGLE_DIR")"
             mv "$inner"/* "$MH3_ANGLE_DIR"/
           fi
