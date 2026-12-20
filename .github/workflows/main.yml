@@ -1,3 +1,4 @@
+
 name: Build
 
 on:
@@ -19,9 +20,10 @@ concurrency:
 env:
   APP_VERSION: ${{ inputs.app_version || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'v1.8.5-dev' }}
   NDK_VERSION: "28.2.13676358"
-  SDL3_VERSION: "3.4.4"          # harus sama dengan AURORA_SDL3_VERSION di aurora-main/CMakeLists.txt
+  SDL3_VERSION: "3.4.4"
   OPENSSL_VERSION: "3.0.15"
   LLVM_MINGW_VERSION: "20250709"
+  DOTNET_BIN: dotnet
 
 jobs:
   # ---------------------------------------------------------------- Android
@@ -31,10 +33,25 @@ jobs:
     timeout-minutes: 300
     env:
       KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build Translator CLI
+        run: |
+          set -euo pipefail
+          dotnet build toolchain/translator/src/Translator.Cli/Translator.Cli.csproj \
+            --configuration Release \
+            --nologo
+
+          test -f toolchain/translator/src/Translator.Cli/bin/Release/net8.0/Translator.Cli.dll
 
       - uses: actions/setup-java@v4
         with:
@@ -49,7 +66,6 @@ jobs:
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses >/dev/null || true
           "$SDKM" "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VERSION}"
-          # Runner punya NDK default sendiri; paksa pakai NDK 28 yang dipakai script.
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
 
@@ -133,10 +149,25 @@ jobs:
       MH3_LLVM_MINGW: ${{ github.workspace }}/toolchain/windows/llvm-mingw
       MH3_ANGLE_DIR: ${{ github.workspace }}/toolchain/windows/angle/angle-x64
       MH3_WIN_OPENSSL: ${{ github.workspace }}/toolchain/windows/openssl
+
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build Translator CLI
+        run: |
+          set -euo pipefail
+          dotnet build toolchain/translator/src/Translator.Cli/Translator.Cli.csproj \
+            --configuration Release \
+            --nologo
+
+          test -f toolchain/translator/src/Translator.Cli/bin/Release/net8.0/Translator.Cli.dll
 
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build python3 zip unzip curl xz-utils perl make
@@ -155,7 +186,6 @@ jobs:
           mkdir -p /tmp/angle "$MH3_ANGLE_DIR"
           gh release download --repo mmozeiko/build-angle --pattern 'angle-x64-*.zip' --dir /tmp/angle
           unzip -q /tmp/angle/angle-x64-*.zip -d "$MH3_ANGLE_DIR"
-          # Kalau zip punya 1 folder pembungkus, naikkan isinya.
           if [ ! -d "$MH3_ANGLE_DIR/bin" ] && [ "$(ls "$MH3_ANGLE_DIR" | wc -l)" = 1 ]; then
             inner="$MH3_ANGLE_DIR/$(ls "$MH3_ANGLE_DIR")"
             mv "$inner"/* "$MH3_ANGLE_DIR"/
@@ -220,11 +250,13 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
