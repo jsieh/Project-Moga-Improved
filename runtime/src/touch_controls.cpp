@@ -73,6 +73,8 @@ extern "C" void aurora_set_bloom_level(int level);
 extern "C" int aurora_get_bloom_level(void);
 extern "C" void aurora_set_ssgr_level(int level);
 extern "C" void aurora_set_sssr_level(int level);
+extern "C" void aurora_set_ssdl_level(int level);
+extern "C" void aurora_set_ssbloom_level(int level);
 
 extern "C" {
 int Gamepad_GetLayout();
@@ -3322,6 +3324,30 @@ private:
             DrawInteractiveButton(bx, curY + 74.0f * S, fChipW, btnH, S, fxLabels[i], (m_ssgrLevel == i), [this, i]() {
                 m_ssgrLevel = i;
                 aurora_set_ssgr_level(i);
+                SaveSettings();
+            });
+        }
+        curY += c7H + gap;
+
+        DrawModernCard(x, curY, w, c7H, S, "SSDL",
+                       Tr("Iluminación dinámica en pantalla", "Screen-space dynamic lighting"));
+        for (int i = 0; i < 4; ++i) {
+            float bx = x + 24.0f * S + float(i) * (fChipW + 12.0f * S);
+            DrawInteractiveButton(bx, curY + 74.0f * S, fChipW, btnH, S, fxLabels[i], (m_ssdlLevel == i), [this, i]() {
+                m_ssdlLevel = i;
+                aurora_set_ssdl_level(i);
+                SaveSettings();
+            });
+        }
+        curY += c7H + gap;
+
+        DrawModernCard(x, curY, w, c7H, S, "SSBloom",
+                       Tr("Resplandor en el espacio de pantalla", "Screen-space bloom"));
+        for (int i = 0; i < 4; ++i) {
+            float bx = x + 24.0f * S + float(i) * (fChipW + 12.0f * S);
+            DrawInteractiveButton(bx, curY + 74.0f * S, fChipW, btnH, S, fxLabels[i], (m_ssbloomLevel == i), [this, i]() {
+                m_ssbloomLevel = i;
+                aurora_set_ssbloom_level(i);
                 SaveSettings();
             });
         }
@@ -6642,6 +6668,13 @@ private:
             m_sssrLevel = std::clamp(sssr, 0, 3);
             m_ssgrLevel = std::clamp(ssgr, 0, 3);
         }
+        int ssdl = 0, ssbloom = 0;  // absent in older files
+        if (fxIn >> ssdl >> ssbloom) {
+            m_ssdlLevel = std::clamp(ssdl, 0, 3);
+            m_ssbloomLevel = std::clamp(ssbloom, 0, 3);
+        }
+        aurora_set_ssdl_level(m_ssdlLevel);
+        aurora_set_ssbloom_level(m_ssbloomLevel);
         aurora_set_sssr_level(m_sssrLevel);
         aurora_set_ssgr_level(m_ssgrLevel);
 
@@ -6703,7 +6736,7 @@ private:
         }
 
         std::ofstream fxOut(dir + "/MH3UI.postfx", std::ios::trunc);
-        if (fxOut) fxOut << m_sssrLevel << ' ' << m_ssgrLevel << '\n';
+        if (fxOut) fxOut << m_sssrLevel << ' ' << m_ssgrLevel << ' ' << m_ssdlLevel << ' ' << m_ssbloomLevel << '\n';
     }
 
     void SaveLanguage() {
@@ -7710,6 +7743,8 @@ private:
         ctx.bloomLevel      = m_bloomLevel;
         ctx.sssrLevel       = m_sssrLevel;
         ctx.ssgrLevel       = m_ssgrLevel;
+        ctx.ssdlLevel       = m_ssdlLevel;
+        ctx.ssbloomLevel    = m_ssbloomLevel;
 
         ctx.langChoice      = m_langChoice;
         ctx.damageNumbers   = m_damageNumbersEnabled;
@@ -7905,6 +7940,16 @@ private:
             case 8: // SSGR (0..3)
                 m_ssgrLevel = (m_ssgrLevel + 4 + delta) % 4;
                 aurora_set_ssgr_level(m_ssgrLevel);
+                SaveSettings();
+                break;
+            case 9: // SSDL (0..3)
+                m_ssdlLevel = (m_ssdlLevel + 4 + delta) % 4;
+                aurora_set_ssdl_level(m_ssdlLevel);
+                SaveSettings();
+                break;
+            case 10: // SSBloom (0..3)
+                m_ssbloomLevel = (m_ssbloomLevel + 4 + delta) % 4;
+                aurora_set_ssbloom_level(m_ssbloomLevel);
                 SaveSettings();
                 break;
             default:
@@ -8336,7 +8381,7 @@ private:
             }
         } else if (m_portMenuMode == 2) {
             const int firstRow = (m_portGfxCursor < 7) ? 0 : 7;
-            const int rowCount = (firstRow == 0) ? 7 : 2;
+            const int rowCount = (firstRow == 0) ? 7 : 4;
             // Tap the page indicator to switch between page 1 and 2.
             if (st.optValBoxes[0].valid) {
                 const auto& box = st.optValBoxes[0];
@@ -9050,6 +9095,8 @@ private:
     int m_bloomLevel = 0;      // 0: Desactivado (default)
     int m_sssrLevel = 0;       // 0: Off, 1..3: Low/Medium/High
     int m_ssgrLevel = 0;
+    int m_ssdlLevel = 0;
+    int m_ssbloomLevel = 0;
     bool m_touchVisible = true;
     bool m_damageNumbersEnabled = false;
     bool m_targetCameraEnabled = false;

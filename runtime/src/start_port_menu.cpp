@@ -710,13 +710,16 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
             DrawOptionsWindow(call, scratchBuf, kCatGfx[L], kGfxLabels[L], values, 7, sel,
                               kGfxDesc[L][sel], /*curPage=*/0, /*totalPages=*/2);
         } else {
-            static constexpr const char* kFxLabels[2] = { "SSSR", "SSGR" };
+            static constexpr const char* kFxLabels[4] = { "SSSR", "SSGR", "SSDL", "SSBloom" };
             static constexpr const char* kFxVals[4] = { "Off", "Low", "Medium", "High" };
-            const char* fxValues[2] = { kFxVals[std::clamp(rctx.sssrLevel, 0, 3)],
-                                        kFxVals[std::clamp(rctx.ssgrLevel, 0, 3)] };
-            DrawOptionsWindow(call, scratchBuf, kCatGfx[L], kFxLabels, fxValues, 2, sel - 7,
-                              sel == 7 ? "Screen-space\nreflections." : "Screen-space\nlight rays.",
-                              /*curPage=*/1, /*totalPages=*/2);
+            static constexpr const char* kFxDesc[4] = { "Screen-space\nreflections.", "Screen-space\nlight rays.",
+                                                        "Screen-space\ndynamic lighting.", "Screen-space\nbloom." };
+            const char* fxValues[4] = { kFxVals[std::clamp(rctx.sssrLevel, 0, 3)],
+                                        kFxVals[std::clamp(rctx.ssgrLevel, 0, 3)],
+                                        kFxVals[std::clamp(rctx.ssdlLevel, 0, 3)],
+                                        kFxVals[std::clamp(rctx.ssbloomLevel, 0, 3)] };
+            DrawOptionsWindow(call, scratchBuf, kCatGfx[L], kFxLabels, fxValues, 4, sel - 7,
+                              kFxDesc[sel - 7], /*curPage=*/1, /*totalPages=*/2);
         }
         return;
     }
