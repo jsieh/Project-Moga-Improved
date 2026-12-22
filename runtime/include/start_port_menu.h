@@ -12,7 +12,7 @@ struct GuestCall;
 namespace StartPortMenu {
 
 constexpr int kOpcsRowCount     = 5; // 0 = Gráficos, 1 = Sistemas, 2 = Controles, 3 = Logros, 4 = Guardado
-constexpr int kGfxOptionCount   = 7;
+constexpr int kGfxOptionCount   = 9;
 constexpr int kSysOptionCount   = 8; // Page 1 (0..6) + Page 2 (7 = Editar HUD)
 constexpr int kCtrlOptionCount  = 7;
 constexpr int kMacroOptionCount = 4;
@@ -45,7 +45,9 @@ struct RenderContext {
     bool vsync = true;
     bool showFps = true;
     bool hdTextures = false;
-    int bloomLevel = 0;      // 0..3
+    int bloomLevel = 0;
+    int sssrLevel = 0;
+    int ssgrLevel = 0;      // 0..3
 
     // Sistemas (7 options)
     int langChoice = 0;      // 0=ES, 1=EN, 2=FR, 3=DE, 4=IT (drives Idioma + 5-lang menu text)
