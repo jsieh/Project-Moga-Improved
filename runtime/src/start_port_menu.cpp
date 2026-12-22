@@ -706,8 +706,18 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
             }
         };
 
-        DrawOptionsWindow(call, scratchBuf, kCatGfx[L],
-                          kGfxLabels[L], values, 7, sel, kGfxDesc[L][sel]);
+        if (sel < 7) {
+            DrawOptionsWindow(call, scratchBuf, kCatGfx[L], kGfxLabels[L], values, 7, sel,
+                              kGfxDesc[L][sel], /*curPage=*/0, /*totalPages=*/2);
+        } else {
+            static constexpr const char* kFxLabels[2] = { "SSSR", "SSGR" };
+            static constexpr const char* kFxVals[4] = { "Off", "Low", "Medium", "High" };
+            const char* fxValues[2] = { kFxVals[std::clamp(rctx.sssrLevel, 0, 3)],
+                                        kFxVals[std::clamp(rctx.ssgrLevel, 0, 3)] };
+            DrawOptionsWindow(call, scratchBuf, kCatGfx[L], kFxLabels, fxValues, 2, sel - 7,
+                              sel == 7 ? "Screen-space\nreflections." : "Screen-space\nlight rays.",
+                              /*curPage=*/1, /*totalPages=*/2);
+        }
         return;
     }
 
@@ -1181,7 +1191,8 @@ void UpdateFromGameHud(GuestCall& call, uint32_t scratchBuf) {
     int16_t optX = 0, optY = 0;
     QueryAbsoluteSprite(call, 1868u, posA, 0, denomX, denomY, &optX, &optY);
     if (optX != 0 || optY != 0) {
-        for (int i = 0; i < kGfxOptionCount; ++i) {
+        // Page 2 reuses the first rows' boxes, so only 7 layout sprites exist.
+        for (int i = 0; i < 7; ++i) {
             Memory::Write32(posB, 0u);
             call(kHudLayoutFn, {1891u + uint32_t(i), posB});
             const int16_t rx = int16_t(Memory::Read16(posB + 0u));

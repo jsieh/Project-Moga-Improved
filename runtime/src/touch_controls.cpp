@@ -7708,6 +7708,8 @@ private:
         ctx.showFps         = m_showFpsHud;
         ctx.hdTextures      = aurora::gfx::texture_replacement::is_enabled();
         ctx.bloomLevel      = m_bloomLevel;
+        ctx.sssrLevel       = m_sssrLevel;
+        ctx.ssgrLevel       = m_ssgrLevel;
 
         ctx.langChoice      = m_langChoice;
         ctx.damageNumbers   = m_damageNumbersEnabled;
@@ -7893,6 +7895,16 @@ private:
             case 6: // Bloom (0..3)
                 m_bloomLevel = (m_bloomLevel + 4 + delta) % 4;
                 aurora_set_bloom_level(m_bloomLevel);
+                SaveSettings();
+                break;
+            case 7: // SSSR (0..3)
+                m_sssrLevel = (m_sssrLevel + 4 + delta) % 4;
+                aurora_set_sssr_level(m_sssrLevel);
+                SaveSettings();
+                break;
+            case 8: // SSGR (0..3)
+                m_ssgrLevel = (m_ssgrLevel + 4 + delta) % 4;
+                aurora_set_ssgr_level(m_ssgrLevel);
                 SaveSettings();
                 break;
             default:
@@ -8323,19 +8335,32 @@ private:
                 });
             }
         } else if (m_portMenuMode == 2) {
-            for (int i = 0; i < StartPortMenu::kGfxOptionCount; ++i) {
+            const int firstRow = (m_portGfxCursor < 7) ? 0 : 7;
+            const int rowCount = (firstRow == 0) ? 7 : 2;
+            // Tap the page indicator to switch between page 1 and 2.
+            if (st.optValBoxes[0].valid) {
+                const auto& box = st.optValBoxes[0];
+                RegisterHitZone(vpX + (box.x - box.w * 0.15f) * vpW,
+                                vpY + std::max(0.0f, box.y - box.h * 2.1f) * vpH,
+                                box.w * 1.35f * vpW, box.h * 1.9f * vpH, [this]() {
+                    m_portGfxCursor = (m_portGfxCursor < 7) ? 7 : 0;
+                    StartPortMenu::QueueSound(6);
+                });
+            }
+            for (int i = 0; i < rowCount; ++i) {
                 if (!st.optValBoxes[i].valid) continue;
+                const int option = firstRow + i;
                 const float vx = vpX + st.optValBoxes[i].x * vpW;
                 const float vy = vpY + st.optValBoxes[i].y * vpH;
                 const float vw = st.optValBoxes[i].w * vpW;
                 const float vh = st.optValBoxes[i].h * vpH;
-                RegisterHitZone(vx, vy, vw * 0.5f, vh, [this, i]() {
-                    m_portGfxCursor = i;
-                    AdjustPortGfxOption(i, -1);
+                RegisterHitZone(vx, vy, vw * 0.5f, vh, [this, option]() {
+                    m_portGfxCursor = option;
+                    AdjustPortGfxOption(option, -1);
                 });
-                RegisterHitZone(vx + vw * 0.5f, vy, vw * 0.5f, vh, [this, i]() {
-                    m_portGfxCursor = i;
-                    AdjustPortGfxOption(i, +1);
+                RegisterHitZone(vx + vw * 0.5f, vy, vw * 0.5f, vh, [this, option]() {
+                    m_portGfxCursor = option;
+                    AdjustPortGfxOption(option, +1);
                 });
             }
         } else if (m_portMenuMode == 3) {
