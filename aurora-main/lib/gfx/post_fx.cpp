@@ -7,6 +7,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -102,6 +104,7 @@ struct State {
   gl::ProgramPtr skyMask, lightReduce, rays, sssrTrace, compose, ssdl, bright, blur;
   gl::TexturePtr sssrTarget, maskTarget, lightTarget, raysTarget, outTarget, ssdlTarget, bloomA, bloomB;
   uint32_t frame = 0;
+  uint64_t stamp = 0;
   bool programsReady = false;
 };
 
@@ -121,18 +124,105 @@ gl::ProgramPtr make_program(const char* label, std::string_view fragment, std::v
   });
 }
 
+// Shader override tanpa build ulang: MH3/shaders/<nama>.glsl menggantikan shader bawaan.
+// Contoh bawaan ditulis ke MH3/shaders/default/, error compile ke MH3/logs/shader.txt.
+#ifdef __ANDROID__
+constexpr const char* kShaderDir = "/storage/emulated/0/MH3/shaders/";
+constexpr const char* kShaderLog = "/storage/emulated/0/MH3/logs/shader.txt";
+#else
+constexpr const char* kShaderDir = "";
+constexpr const char* kShaderLog = "";
+#endif
+constexpr const char* kShaderNames[] = {"SkyMask", "LightReduce", "Rays", "SssrTrace", "Compose",
+                                        "Ssdl",    "BloomBright", "Blur"};
+
+std::string read_text(const std::string& path) {
+  std::string text;
+  if (FILE* f = std::fopen(path.c_str(), "rb")) {
+    char buffer[4096];
+    size_t n = 0;
+    while (text.size() < 256 * 1024 && (n = std::fread(buffer, 1, sizeof(buffer), f)) > 0)
+      text.append(buffer, n);
+    std::fclose(f);
+  }
+  return text;
+}
+
+void write_text(const std::string& path, const char* mode, std::string_view text) {
+  if (FILE* f = std::fopen(path.c_str(), mode)) {
+    std::fwrite(text.data(), 1, text.size(), f);
+    std::fclose(f);
+  }
+}
+
+// Changes whenever an override file is added, edited or removed.
+uint64_t override_stamp() {
+  uint64_t stamp = 0;
+  if (*kShaderDir == '\0')
+    return stamp;
+  for (const char* name : kShaderNames) {
+    std::error_code ec;
+    const auto time = std::filesystem::last_write_time(std::string(kShaderDir) + name + ".glsl", ec);
+    stamp = stamp * 31 + (ec ? 0 : uint64_t(time.time_since_epoch().count()));
+  }
+  return stamp;
+}
+
+bool compiles(const std::string& source, std::string& error) {
+  const GLuint shader = glCreateShader(GL_FRAGMENT_SHADER);
+  const char* text = source.c_str();
+  glShaderSource(shader, 1, &text, nullptr);
+  glCompileShader(shader);
+  GLint ok = GL_FALSE;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+  if (ok != GL_TRUE) {
+    char info[2048] = {};
+    glGetShaderInfoLog(shader, sizeof(info), nullptr, info);
+    error = info;
+  }
+  glDeleteShader(shader);
+  return ok == GL_TRUE;
+}
+
+gl::ProgramPtr load_program(const char* name, const char* label, std::string_view builtin,
+                            std::vector<std::pair<std::string, int>> samplers) {
+  if (*kShaderDir != '\0') {
+    write_text(std::string(kShaderDir) + "default/" + name + ".glsl", "wb", builtin);
+    const std::string custom = read_text(std::string(kShaderDir) + name + ".glsl");
+    if (!custom.empty()) {
+      std::string error;
+      if (compiles(gl::fragment_source(custom), error)) {
+        auto program = make_program(label, custom, samplers);
+        if (program->get()) {
+          write_text(kShaderLog, "ab", std::string(name) + ": OK, pakai file kamu\n");
+          return program;
+        }
+        error = "gagal link";
+      }
+      write_text(kShaderLog, "ab", std::string(name) + ": GAGAL, pakai bawaan\n" + error + "\n");
+    }
+  }
+  return make_program(label, builtin, std::move(samplers));
+}
+
 void ensure_programs(State& s) {
   if (s.programsReady)
     return;
 
-  s.skyMask = make_program("Post FX sky mask", shaders::SkyMask, {{"tex0", 0}, {"depthTex", 1}});
-  s.lightReduce = make_program("Post FX light reduce", shaders::LightReduce, {{"tex0", 0}});
-  s.rays = make_program("Post FX god rays", shaders::Rays, {{"tex0", 0}, {"lightTex", 1}});
-  s.sssrTrace = make_program("Post FX SSSR trace", shaders::SssrTrace, {{"tex0", 0}, {"depthTex", 1}});
-  s.compose = make_program("Post FX compose", shaders::Compose, {{"tex0", 0}, {"sssrTex", 1}, {"raysTex", 2}, {"lightTex", 3}, {"bloomTex", 4}});
-  s.ssdl = make_program("Post FX SSDL", shaders::Ssdl, {{"tex0", 0}, {"depthTex", 1}});
-  s.bright = make_program("Post FX bloom bright", shaders::BloomBright, {{"tex0", 0}});
-  s.blur = make_program("Post FX bloom blur", shaders::Blur, {{"tex0", 0}});
+  if (*kShaderDir != '\0') {
+    std::error_code ec;
+    std::filesystem::create_directories(std::string(kShaderDir) + "default", ec);
+    write_text(kShaderLog, "wb", "");
+  }
+
+  s.skyMask = load_program("SkyMask", "Post FX sky mask", shaders::SkyMask, {{"tex0", 0}, {"depthTex", 1}});
+  s.lightReduce = load_program("LightReduce", "Post FX light reduce", shaders::LightReduce, {{"tex0", 0}});
+  s.rays = load_program("Rays", "Post FX god rays", shaders::Rays, {{"tex0", 0}, {"lightTex", 1}});
+  s.sssrTrace = load_program("SssrTrace", "Post FX SSSR trace", shaders::SssrTrace, {{"tex0", 0}, {"depthTex", 1}});
+  s.compose = load_program("Compose", "Post FX compose", shaders::Compose, {{"tex0", 0}, {"sssrTex", 1}, {"raysTex", 2}, {"lightTex", 3}, {"bloomTex", 4}});
+  s.ssdl = load_program("Ssdl", "Post FX SSDL", shaders::Ssdl, {{"tex0", 0}, {"depthTex", 1}});
+  s.bright = load_program("BloomBright", "Post FX bloom bright", shaders::BloomBright, {{"tex0", 0}});
+  s.blur = load_program("Blur", "Post FX bloom blur", shaders::Blur, {{"tex0", 0}});
   s.programsReady = true;
 }
 
@@ -186,6 +276,14 @@ gl::TexturePtr apply_post_fx(const gl::TexturePtr& color) {
     return color;
 
   State& s = state();
+  // Cek perubahan file shader kira-kira tiap 1-2 detik.
+  if (s.frame % 60u == 0) {
+    const uint64_t stamp = override_stamp();
+    if (stamp != s.stamp) {
+      s.stamp = stamp;
+      s.programsReady = false;
+    }
+  }
   ensure_programs(s);
   const gl::TexturePtr depth = depthTarget.texture;
   const uint32_t w = color->width, h = color->height;
