@@ -601,4 +601,307 @@ void end_frame() {
 
   const bool skip = gfx::frame_skipped();
 
-  // Latched before the next gfx::begin_fra
+  // Latched before the next gfx::begin_frame() clears the display-copy override.
+  auto presentSource = gpu::current_present_source();
+  gfx::efb_ram::cancel();
+  auto frame = std::make_shared<gfx::SealedFrame>();
+  gfx::seal_frame(*frame);
+  gfx::expire_bind_group_cache();
+
+  if (skip) {
+    // Frameskip: the render thread only runs the frame's palette conversions.
+    gfx::count_skipped_frame();
+    gl::post([frame = std::move(frame)]() mutable {
+      gfx::render(*frame, -1, true);
+      gfx::after_submit();
+    });
+    return;
+  }
+
+  gfx::frame_render_posted();
+  gl::post([frame = std::move(frame), asyncDownloads = std::move(asyncDownloads),
+            capture = std::move(capture), presentSource = std::move(presentSource)]() mutable {
+    gfx::render(*frame, -1, true);
+
+    if (asyncDownloads) {
+      std::move(asyncDownloads)();
+    }
+
+    if (capture.has_value()) {
+      write_frame_capture(*capture, presentSource);
+    }
+
+    present_frame(presentSource);
+    gfx::after_submit();
+    gfx::frame_render_finished();
+  });
+  gfx::g_stats.presentedFrameCount = 1;
+  gfx::g_stats.interpolatedFrameCount = 0;
+#endif
+}
+
+#ifdef AURORA_ENABLE_GX
+// Submits everything recorded so far, runs `readback` on the render thread after it, and
+// resumes the same frame without clearing the EFB.
+bool flush_and_resume(void* dest, bool download) {
+  gx::mark_frame_interpolation_replay_unsafe();
+  std::lock_guard gpuLock(g_rendererGpuMutex);
+
+  if (download && !gfx::efb_ram::prepare_downloads(dest)) return false;
+  gfx::flush_recording();
+  const bool copied = !download || gfx::efb_ram::download(dest);
+  const bool resumed = gfx::resume_frame();
+  return copied && resumed;
+}
+#endif
+} // namespace
+
+// Frames are sealed synchronously on the producer, so there is never a worker to join.
+bool native_frame_drawing_allowed() noexcept { return g_nativeFrame.drawing_allowed(); }
+NativeDrawMemory native_draw_memory() noexcept {
+#ifdef AURORA_ENABLE_GX
+  if (g_nativeFrame.should_render()) return gfx::native_draw_memory(gl::native_frame_slot());
+#endif
+  return {};
+}
+
+void wait_for_frame_worker() noexcept {}
+std::chrono::nanoseconds wait_for_frame_worker_sealed() noexcept { return std::chrono::nanoseconds::zero(); }
+bool wait_for_frame_worker_for(std::chrono::microseconds) noexcept { return true; }
+#ifdef AURORA_ENABLE_GX
+std::recursive_mutex& renderer_gpu_mutex() noexcept { return g_rendererGpuMutex; }
+#endif
+} // namespace aurora
+
+// C API bindings
+AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config) {
+  return aurora::initialize(argc, argv, *config);
+}
+
+void aurora_shutdown() { aurora::shutdown(); }
+void aurora_set_common_dialog_active(bool active) {
+#ifdef AURORA_GXM
+  if (!aurora::gl::on_render_thread())
+    aurora::Log.fatal("Common dialog changed outside the game thread");
+
+  aurora::gxm::set_common_dialog_active(active);
+#else
+  (void)active;
+#endif
+}
+
+const AuroraEvent* aurora_update() { return aurora::update(); }
+bool aurora_begin_frame() { return aurora::begin_frame(); }
+void aurora_end_frame() { aurora::end_frame(); }
+bool aurora_configure_native_target(uint32_t width, uint32_t height) {
+#ifdef AURORA_ENABLE_GX
+  if (aurora::g_nativeFrame.active()) aurora::Log.fatal("Native target changed during a frame");
+
+  if (aurora::gl::initialized() && !aurora::gl::on_render_thread())
+    aurora::Log.fatal("Native target configured outside the game thread");
+
+  return aurora::vi::configure_native(width, height);
+#else
+  return width && height;
+#endif
+}
+
+void aurora_set_native_target_aspect(AuroraNativeTargetAspect aspect) {
+  aurora::window::set_frame_buffer_aspect_fit(aspect == AURORA_NATIVE_TARGET_FIT);
+  aurora::window::set_force_aspect_16_9(aspect == AURORA_NATIVE_TARGET_ASPECT_16_9);
+  aurora::window::set_present_surface_fill(aspect == AURORA_NATIVE_TARGET_FILL);
+  if (aspect == AURORA_NATIVE_TARGET_ASPECT_21_9) {
+    aurora::window::lock_present_aspect_ratio(21, 9);
+  } else {
+    aurora::window::unlock_present_aspect_ratio();
+  }
+}
+
+namespace aurora::gfx {
+void set_bloom_level(int level);
+int get_bloom_level();
+}
+
+extern "C" void aurora_set_bloom_level(int level) {
+  aurora::gfx::set_bloom_level(level);
+}
+
+extern "C" int aurora_get_bloom_level(void) {
+  return aurora::gfx::get_bloom_level();
+}
+
+void aurora_set_fullscreen(bool fullscreen) {
+  aurora::window::set_fullscreen(fullscreen);
+}
+
+bool aurora_get_fullscreen() {
+  return aurora::window::get_fullscreen();
+}
+
+SDL_Window* aurora_get_window() {
+  return aurora::window::get_sdl_window();
+}
+
+void aurora_set_native_surface_size(uint32_t width, uint32_t height) {
+  aurora::window::set_native_surface_size(width, height);
+}
+
+bool aurora_begin_native_frame() { return aurora::begin_native_frame(); }
+bool aurora_native_frame_should_render() { return aurora::g_nativeFrame.should_render(); }
+bool aurora_native_window_presentable() {
+  aurora::window::pump_events();
+  return aurora::window::is_presentable() && !aurora::window::is_paused();
+}
+
+void aurora_cancel_native_frame() { aurora::cancel_native_frame(); }
+uint32_t aurora_native_frame_slot() {
+#ifdef AURORA_ENABLE_GX
+  return aurora::gl::native_frame_slot();
+#else
+  return 0;
+#endif
+}
+
+void aurora_end_native_frame() { aurora::end_native_frame(); }
+void aurora_set_frame_worker_wait_callback(AuroraFrameWorkerWaitCallback callback) {
+  aurora::g_frameWorkerWaitCallback.store(callback, std::memory_order_release);
+}
+
+void aurora_set_frameskip(bool enabled) {
+  aurora::g_nativeFrameskip = enabled;
+#ifdef AURORA_ENABLE_GX
+  aurora::gfx::set_frameskip(enabled);
+#endif
+}
+
+uint64_t aurora_skipped_frame_count() {
+#ifdef AURORA_ENABLE_GX
+  return aurora::gfx::skipped_frame_count();
+#else
+  return 0;
+#endif
+}
+
+uint64_t aurora_presented_frame_count() {
+  return aurora::g_presentedFrames.load(std::memory_order_relaxed);
+}
+
+void aurora_wait_for_gpu_idle() {
+#ifdef AURORA_ENABLE_GX
+  aurora::gl::finish();
+#endif
+}
+
+void aurora_wait_for_frame_worker() { aurora::wait_for_frame_worker(); }
+bool aurora_wait_for_frame_worker_for(uint32_t timeoutMicros) {
+  return aurora::wait_for_frame_worker_for(std::chrono::microseconds(timeoutMicros));
+}
+
+void aurora_set_present_schedule(uint64_t baseNanos, uint64_t intervalNanos) {
+  aurora::g_presentScheduleBaseNanos.store(baseNanos, std::memory_order_release);
+  aurora::g_presentScheduleIntervalNanos.store(intervalNanos, std::memory_order_release);
+}
+
+void aurora_report_producer_paced(bool paced) {
+#ifdef AURORA_ENABLE_GX
+  aurora::gx::report_producer_paced(paced);
+#else
+  (void)paced;
+#endif
+}
+
+void aurora_get_frame_interpolation_diagnostics(AuroraFrameInterpolationDiagnostics* diagnostics) {
+  if (diagnostics != nullptr) {
+    aurora::gx::get_frame_interpolation_diagnostics(*diagnostics);
+  }
+}
+
+void aurora_get_present_timing(AuroraPresentTiming* timing) {
+  if (timing != nullptr) {
+    *timing = aurora::snapshot_present_timing();
+  }
+}
+
+void aurora_set_frame_interpolation_fps(uint32_t targetFps) {
+#ifdef AURORA_ENABLE_GX
+  aurora::gx::set_frame_interpolation_fps(targetFps);
+#else
+  (void)targetFps;
+#endif
+}
+
+uint32_t aurora_get_frame_interpolation_fps() {
+#ifdef AURORA_ENABLE_GX
+  return aurora::gx::frame_interpolation_fps();
+#else
+  return 0;
+#endif
+}
+
+void aurora_request_frame_capture(uint32_t frame, const char* outputPath) {
+  aurora::g_captureOutputPath = outputPath != nullptr ? outputPath : "frame_capture.bmp";
+  aurora::g_captureFrame.store(frame, std::memory_order_release);
+}
+
+bool aurora_flush_efb_copies_to_ram() {
+#ifdef AURORA_ENABLE_GX
+  if (!aurora::gfx::efb_ram::has_pending()) {
+    return true;
+  }
+
+  return aurora::flush_and_resume(nullptr, true);
+#else
+  return true;
+#endif
+}
+
+bool aurora_flush_efb_copy_to_ram(void* dest) {
+#ifdef AURORA_ENABLE_GX
+  if (dest == nullptr || !aurora::gfx::efb_ram::has_pending(dest)) {
+    return false;
+  }
+
+  return aurora::flush_and_resume(dest, true);
+#else
+  (void)dest;
+  return true;
+#endif
+}
+
+bool aurora_flush_draws() {
+#ifdef AURORA_ENABLE_GX
+  return aurora::flush_and_resume(nullptr, false);
+#else
+  return false;
+#endif
+}
+
+AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
+const AuroraBackend* aurora_get_available_backends(size_t* count) {
+#ifdef AURORA_GXM
+  static constexpr AuroraBackend Backends[] = {BACKEND_GXM};
+#elif defined(AURORA_WEBGPU)
+  static constexpr AuroraBackend Backends[] = {BACKEND_WEBGPU};
+#elif defined(AURORA_ANGLE_VULKAN) && defined(_WIN32)
+  static constexpr AuroraBackend Backends[] = {BACKEND_VULKAN, BACKEND_OPENGLES};
+#else
+  static constexpr AuroraBackend Backends[] = {BACKEND_OPENGLES};
+#endif
+  if (count != nullptr) {
+    *count = sizeof(Backends) / sizeof(Backends[0]);
+  }
+
+  return Backends;
+}
+
+void aurora_set_log_level(AuroraLogLevel level) { aurora::g_config.logLevel = level; }
+void aurora_set_pause_on_focus_lost(bool value) { aurora::g_config.pauseOnFocusLost = value; }
+void aurora_set_disable_copy_filter(bool disabled) { aurora::g_config.disableCopyFilter = disabled; }
+bool aurora_get_disable_copy_filter() { return aurora::g_config.disableCopyFilter; }
+void aurora_set_background_input(bool value) {
+  aurora::g_config.allowJoystickBackgroundEvents = value;
+  aurora::window::set_background_input(value);
+}
+
+void aurora_set_display_mode(AuroraDisplayMode mode) { aurora::window::set_display_mode(mode); }
+AuroraDisplayMode aurora_get_display_mode() { return aurora::window::get_display_mode(); }
