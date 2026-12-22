@@ -71,6 +71,8 @@ extern "C" bool aurora_get_fullscreen(void);
 extern "C" struct SDL_Window* aurora_get_window(void);
 extern "C" void aurora_set_bloom_level(int level);
 extern "C" int aurora_get_bloom_level(void);
+extern "C" void aurora_set_ssgr_level(int level);
+extern "C" void aurora_set_sssr_level(int level);
 
 extern "C" {
 int Gamepad_GetLayout();
@@ -3296,7 +3298,34 @@ private:
                 SaveSettings();
             });
         }
-        curY += c6H;
+        curY += c6H + gap;
+
+        // Card 7 & 8: SSSR dan SSGR (Off / Low / Medium / High)
+        const char* fxLabels[] = { "Off", "Low", "Medium", "High" };
+        float c7H = 138.0f * S;
+        DrawModernCard(x, curY, w, c7H, S, "SSSR",
+                       Tr("Reflejos en el espacio de pantalla", "Screen-space reflections"));
+        for (int i = 0; i < 4; ++i) {
+            float bx = x + 24.0f * S + float(i) * (fChipW + 12.0f * S);
+            DrawInteractiveButton(bx, curY + 74.0f * S, fChipW, btnH, S, fxLabels[i], (m_sssrLevel == i), [this, i]() {
+                m_sssrLevel = i;
+                aurora_set_sssr_level(i);
+                SaveSettings();
+            });
+        }
+        curY += c7H + gap;
+
+        DrawModernCard(x, curY, w, c7H, S, "SSGR",
+                       Tr("Rayos de luz en el espacio de pantalla", "Screen-space god rays"));
+        for (int i = 0; i < 4; ++i) {
+            float bx = x + 24.0f * S + float(i) * (fChipW + 12.0f * S);
+            DrawInteractiveButton(bx, curY + 74.0f * S, fChipW, btnH, S, fxLabels[i], (m_ssgrLevel == i), [this, i]() {
+                m_ssgrLevel = i;
+                aurora_set_ssgr_level(i);
+                SaveSettings();
+            });
+        }
+        curY += c7H;
 
         return curY - y;
     }
@@ -6606,6 +6635,16 @@ private:
         aurora_set_skip_unready_pipelines(m_asyncShaders);
         aurora_set_bloom_level(m_bloomLevel);
 
+        // File terpisah supaya format MH3UI.graphics lama tidak berubah.
+        std::ifstream fxIn(dir + "/MH3UI.postfx");
+        int sssr = 0, ssgr = 0;
+        if (fxIn >> sssr >> ssgr) {
+            m_sssrLevel = std::clamp(sssr, 0, 3);
+            m_ssgrLevel = std::clamp(ssgr, 0, 3);
+        }
+        aurora_set_sssr_level(m_sssrLevel);
+        aurora_set_ssgr_level(m_ssgrLevel);
+
         ApplyResolutionScale(m_resolutionIndex);
         if (m_fullscreen) {
             ApplyFullscreen(true);
@@ -6662,6 +6701,9 @@ private:
                 << (m_asyncShaders ? 1 : 0) << ' ' << m_bloomLevel << " 0 "
                 << m_cameraSensitivityIndex << '\n';
         }
+
+        std::ofstream fxOut(dir + "/MH3UI.postfx", std::ios::trunc);
+        if (fxOut) fxOut << m_sssrLevel << ' ' << m_ssgrLevel << '\n';
     }
 
     void SaveLanguage() {
@@ -8981,6 +9023,8 @@ private:
     bool m_skipEfbCpu = true;
     bool m_asyncShaders = true;
     int m_bloomLevel = 0;      // 0: Desactivado (default)
+    int m_sssrLevel = 0;       // 0: Off, 1..3: Low/Medium/High
+    int m_ssgrLevel = 0;
     bool m_touchVisible = true;
     bool m_damageNumbersEnabled = false;
     bool m_targetCameraEnabled = false;
