@@ -8,6 +8,10 @@ void set_ssgr_level(int level);
 int get_ssgr_level();
 void set_sssr_level(int level);
 int get_sssr_level();
+void set_ssdl_level(int level);
+int get_ssdl_level();
+void set_ssbloom_level(int level);
+int get_ssbloom_level();
 
 // Camera guess used to rebuild view space for SSSR. Defaults: 50 deg, 10, 20000.
 void set_post_fx_projection(float fovYDegrees, float nearZ, float farZ);
