@@ -19,7 +19,7 @@ concurrency:
 env:
   APP_VERSION: ${{ inputs.app_version || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'v1.8.5-dev' }}
   NDK_VERSION: "28.2.13676358"
-  SDL3_VERSION: "3.4.4"
+  SDL3_VERSION: "3.4.16"
   OPENSSL_VERSION: "3.0.15"
   LLVM_MINGW_VERSION: "20250709"
 
@@ -254,6 +254,79 @@ jobs:
           unzip -q /tmp/angle/angle-x64-*.zip -d "$MH3_ANGLE_DIR"
           if [ ! -d "$MH3_ANGLE_DIR/bin" ] && [ "$(ls "$MH3_ANGLE_DIR" | wc -l)" = "1" ]; then
             inner="$MH3_ANGLE_DIR/$(ls "$MH3_ANGLE_DIR")"
+            mv "$inner"/* "$MH3_ANGLE_DIR"/
+          fi
+          find "$MH3_ANGLE_DIR" -maxdepth 2 | head -40
+          for f in bin/libEGL.dll bin/libGLESv2.dll bin/d3dcompiler_47.dll lib/libGLESv2.dll.lib; do
+            test -f "$MH3_ANGLE_DIR/$f" || { echo "ANGLE: $f tidak ada, cek struktur zip di atas"; exit 1; }
+          done
+
+      - name: Cache OpenSSL (mingw)
+        id: ssl-cache
+        uses: actions/cache@v4
+        with:
+          path: toolchain/windows/openssl
+          key: win-openssl-${{ env.OPENSSL_VERSION }}-llvm${{ env.LLVM_MINGW_VERSION }}
+
+      - name: Build OpenSSL for mingw-w64
+        if: steps.ssl-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ossl "$MH3_WIN_OPENSSL"
+          curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" \
+            | tar xz -C /tmp/ossl --strip-components=1
+          cd /tmp/ossl
+          export PATH="$MH3_LLVM_MINGW/bin:$PATH"
+          ./Configure mingw64 --cross-compile-prefix=x86_64-w64-mingw32- no-shared no-tests \
+            --prefix="$MH3_WIN_OPENSSL" --libdir=lib64
+          make -j"$(nproc)" build_libs
+          make install_dev
+          test -f "$MH3_WIN_OPENSSL/lib64/libssl.a"
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: windows-${{ github.ref_name }}
+          max-size: 2G
+
+      - name: Build
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: bash scripts/build-windows.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Project-Moga-Windows-${{ env.APP_VERSION }}
+          path: release/*.zip
+          if-no-files-found: error
+
+      - name: Upload log kalau gagal
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-logs
+          path: logs/
+
+  # ---------------------------------------------------------------- Release
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: trueGLE_DIR")"
             mv "$inner"/* "$MH3_ANGLE_DIR"/
           fi
           find "$MH3_ANGLE_DIR" -maxdepth 2 | head -40
