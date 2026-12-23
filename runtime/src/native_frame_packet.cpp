@@ -58,6 +58,8 @@
 #include <emscripten/threading.h>
 #endif
 
+extern "C" void aurora_apply_post_fx_scene(void);
+
 namespace aurora::gfx {
 uint32_t current_frame() noexcept;
 }
@@ -764,6 +766,37 @@ struct DepthLivenessScope {
 
 uint32_t drawingSlot = 0;
 
+// Index record pertama setelah adegan 3D (awal HUD/map). Adegan = potongan antar
+// depth clear yang paling banyak berisi gambar 3D, supaya model 3D milik HUD tidak ikut.
+uint32_t SceneEndIndex(const Packet& p) {
+    uint32_t bestEnd = UINT32_MAX, bestCount = 0, end = 0, count = 0;
+
+    for (uint32_t i = 0; i < p.records.size(); ++i) {
+        const auto& record = p.records[i];
+
+        if (record.kind == Kind::DepthClear) {
+            count = 0;
+            continue;
+        }
+
+        const bool mesh = record.kind == Kind::MaterialGeometry || record.kind == Kind::Geometry;
+        const bool scene = record.kind == Kind::Model || record.kind == Kind::CustomSkin ||
+                           (mesh && ReadsDepth(p, record) && p.draws.items[record.state[NATIVE_STATE_DRAW]].draw.perspective);
+
+        if (!scene)
+            continue;
+
+        end = i + 1;
+
+        if (++count >= bestCount) {
+            bestCount = count;
+            bestEnd = end;
+        }
+    }
+
+    return bestEnd;
+}
+
 void Draw(const Packet& p) {
     drawingSlot = p.slot;
     const auto& color = aurora::gpu::g_frameBuffer;
@@ -796,6 +829,7 @@ void Draw(const Packet& p) {
 
     forget();
     bool afterModel = false;
+    const uint32_t sceneEnd = SceneEndIndex(p);
 
     for (uint32_t index = 0; const auto& record : p.records) {
         MH3_RENDER_STAGE(RenderStage::Draw, index << 8 | uint32_t(record.kind));
@@ -806,6 +840,17 @@ void Draw(const Packet& p) {
         // Past the last depth reader, or a new frame target scene ahead.
         if ((lastReader != UINT32_MAX && index == lastReader + 1) || (index && index <= lastReader && lastReader != UINT32_MAX && EndsTargetScene(p.records[index - 1].kind)))
             PublishDepthLiveness(p, depthTexture, index, lastReader);
+
+        if (index == sceneEnd) {
+            aurora::gl::set_depth_liveness(depthTexture, true, true);
+            aurora_apply_post_fx_scene();
+            aurora::gl::bind_framebuffer(color.texture->gl(), depthTexture);
+            aurora::gl::set_viewport(0, 0, color.width, color.height, 0.f, 1.f);
+            aurora::gl::set_scissor_enabled(false);
+            aurora::gl::set_color_mask(true, true, true, true);
+            aurora::gl::set_depth_write(true);
+            forget();
+        }
 
         ++index;
 
