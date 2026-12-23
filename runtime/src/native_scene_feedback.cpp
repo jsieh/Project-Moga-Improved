@@ -13,6 +13,9 @@
 #include <aurora/native_scene_feedback.hpp>
 #include <cstring>
 #include <cmath>
+#include <cstdio>
+#include <set>
+#include <tuple>
 #include <stdexcept>
 #include <array>
 #include <utility>
@@ -41,6 +44,16 @@ bool Capture(const mh3_scene_capture_plan &plan) {
     for (uint32_t i = 0; i < 4; i++)
         parameters.source[i] = plan.source[i];
 
+#ifdef __ANDROID__
+    // Diagnostik: catat tiap salinan layar baru ke MH3/logs/capture.txt.
+    static std::set<std::tuple<uint32_t, uint32_t, uint32_t>> seen;
+    if (seen.size() < 200 && seen.emplace(plan.identity, plan.width, plan.height).second) {
+        if (FILE *f = std::fopen("/storage/emulated/0/MH3/logs/capture.txt", "a")) {
+            std::fprintf(f, "id=%08x %ux%u format=%u\n", unsigned(plan.identity), unsigned(plan.width), unsigned(plan.height), unsigned(plan.format));
+            std::fclose(f);
+        }
+    }
+#endif
     RecordNativeSceneCapture(Identity(plan.identity), parameters);
     return true;
 }
