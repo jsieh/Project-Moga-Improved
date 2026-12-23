@@ -8,6 +8,8 @@ void set_ssgr_level(int level);
 int get_ssgr_level();
 void set_sssr_level(int level);
 int get_sssr_level();
+// Applies the effects to the frame buffer in place, between the 3D scene and the HUD.
+void apply_post_fx_scene();
 void set_ssdl_level(int level);
 int get_ssdl_level();
 void set_ssbloom_level(int level);

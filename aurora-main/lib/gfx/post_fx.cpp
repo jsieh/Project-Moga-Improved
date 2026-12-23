@@ -4,6 +4,7 @@
 #include "../gl/device.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -47,6 +48,7 @@ void set_post_fx_projection(float fovYDegrees, float nearZ, float farZ) {
 #ifdef AURORA_GXM
 // The Vita renderer has no runtime-compiled programs; the effects are GLES only.
 gl::TexturePtr apply_post_fx(const gl::TexturePtr& color) { return color; }
+void apply_post_fx_scene() {}
 #else
 namespace {
 namespace shaders = post_fx::shaders;
@@ -411,6 +413,93 @@ gl::TexturePtr apply_effects(const gl::TexturePtr& color) {
 
 constexpr uint32_t kUpscaleHeight = 720;
 
+// Shader tambahan: file .glsl di MH3/shaders/ dengan nama selain bawaan dijalankan
+// sebagai tahap ekstra, urut abjad, tanpa menimpa apa pun. Input: tex0 dan depthTex.
+struct Extras {
+  std::vector<gl::ProgramPtr> programs;
+  std::array<gl::TexturePtr, 2> targets;
+  uint64_t stamp = 0;
+};
+
+Extras& extras() {
+  static Extras e;
+  return e;
+}
+
+void refresh_extras() {
+  if (*kShaderDir == '\0')
+    return;
+
+  std::vector<std::filesystem::path> files;
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it(kShaderDir, ec), end; !ec && it != end; it.increment(ec)) {
+    const auto& path = it->path();
+    if (path.extension() != ".glsl")
+      continue;
+    const std::string name = path.stem().string();
+    if (std::none_of(std::begin(kShaderNames), std::end(kShaderNames), [&](const char* n) { return name == n; }))
+      files.push_back(path);
+  }
+  std::sort(files.begin(), files.end());
+
+  uint64_t stamp = 1;
+  for (const auto& path : files) {
+    std::error_code timeError;
+    const auto time = std::filesystem::last_write_time(path, timeError);
+    stamp = stamp * 31 + std::filesystem::hash_value(path);
+    stamp = stamp * 31 + (timeError ? 0 : uint64_t(time.time_since_epoch().count()));
+  }
+
+  Extras& e = extras();
+  if (stamp == e.stamp)
+    return;
+  e.stamp = stamp;
+  e.programs.clear();
+
+  Restore restore;
+  for (const auto& path : files) {
+    const std::string name = path.filename().string();
+    const std::string source = read_text(path.string());
+    std::string error;
+    if (source.empty() || !compiles(gl::fragment_source(source), error)) {
+      write_text(kShaderLog, "ab", name + ": GAGAL, dilewati\n" + error + "\n");
+      continue;
+    }
+    auto program = make_program("Post FX extra", source, {{"tex0", 0}, {"depthTex", 1}});
+    if (program->get()) {
+      e.programs.push_back(std::move(program));
+      write_text(kShaderLog, "ab", name + ": OK, tahap tambahan\n");
+    }
+  }
+}
+
+gl::TexturePtr apply_extras(const gl::TexturePtr& image) {
+  Extras& e = extras();
+  if (e.programs.empty() || !image)
+    return image;
+
+  Restore restore;
+  const auto& depthTarget = gpu::g_depthBuffer;
+  gl::TexturePtr current = image;
+  unsigned index = 0;
+
+  for (const auto& entry : e.programs) {
+    const GLuint program = entry->get();
+    if (!program)
+      continue;
+    const auto out = ensure_target(e.targets[index], image->width, image->height, "Post FX extra");
+    index ^= 1u;
+    begin_pass(out);
+    gl::use_program(program);
+    bind_linear(0, current);
+    if (depthTarget.texture)
+      bind_nearest(1, depthTarget.texture);
+    gl::draw_fullscreen(program);
+    current = out;
+  }
+  return current;
+}
+
 gl::TexturePtr apply_upscale(const gl::TexturePtr& image) {
   State& s = state();
   static uint32_t tick = 0;
@@ -423,6 +512,7 @@ gl::TexturePtr apply_upscale(const gl::TexturePtr& image) {
       s.stamp = stamp;
       s.programsReady = false;
     }
+    refresh_extras();
     std::error_code ec;
     enabled = *kShaderDir != '\0' && std::filesystem::exists(std::string(kShaderDir) + "Upscale.glsl", ec);
   }
@@ -445,17 +535,32 @@ gl::TexturePtr apply_upscale(const gl::TexturePtr& image) {
   gl::draw_fullscreen(program);
   return out;
 }
+bool s_sceneDone = false; // hanya disentuh render thread
 } // namespace
+
+void apply_post_fx_scene() {
+  const auto color = gpu::g_frameBuffer.texture;
+  if (!color)
+    return;
+
+  const auto out = apply_extras(apply_effects(color));
+  if (out && out != color)
+    gl::copy_texture_region(out->gl(), color->gl(), 0, 0, 0, 0, int32_t(color->width), int32_t(color->height));
+  s_sceneDone = true;
+}
 
 gl::TexturePtr apply_post_fx(const gl::TexturePtr& color) {
   // Efek dihitung di resolusi internal (murah di 1x), baru diperbesar.
-  return apply_upscale(apply_effects(color));
+  const auto image = s_sceneDone ? color : apply_extras(apply_effects(color));
+  s_sceneDone = false;
+  return apply_upscale(image);
 }
 #endif
 } // namespace aurora::gfx
 
 // C API for the runtime menu, next to aurora_set_bloom_level.
 extern "C" {
+void aurora_apply_post_fx_scene(void) { aurora::gfx::apply_post_fx_scene(); }
 void aurora_set_ssgr_level(int level) { aurora::gfx::set_ssgr_level(level); }
 int aurora_get_ssgr_level(void) { return aurora::gfx::get_ssgr_level(); }
 void aurora_set_sssr_level(int level) { aurora::gfx::set_sssr_level(level); }
