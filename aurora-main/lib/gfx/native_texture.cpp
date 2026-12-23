@@ -1,3 +1,4 @@
+#include <atomic>
 #include <aurora/native_texture.hpp>
 #include <aurora/fatal.hpp>
 #include <aurora/aurora.h>
@@ -22,8 +23,58 @@
 #include <arm_neon.h>
 #endif
 
+// Menu "Texture Resolution": 0 = Full, 1 = 1/2 ... 5 = 1/32 per sisi.
+static std::atomic<int> s_textureShift{0};
+extern "C" void aurora_set_texture_shift(int shift) { s_textureShift.store(shift, std::memory_order_relaxed); }
+
 namespace aurora {
 namespace {
+
+// Membuat tekstur RGBA8 yang diperkecil: buang mip terbesar dulu, lalu rata-rata 2x2 kalau mip-nya kurang.
+auto create_scaled_rgba(const uint8_t* data, unsigned width, unsigned height, unsigned levels, const char* label,
+                        decltype(size_t{}) & bytes) {
+  unsigned shift = unsigned(std::clamp(s_textureShift.load(std::memory_order_relaxed), 0, 5));
+  if (std::max(width, height) < 64) // ikon dan huruf kecil dibiarkan
+    shift = 0;
+  while (shift > 0 && (std::max(width, height) >> shift) < 16)
+    --shift;
+
+  const unsigned drop = std::min(shift, levels - 1);
+  for (unsigned mip = 0; mip < drop; ++mip)
+    data += size_t(std::max(width >> mip, 1u)) * std::max(height >> mip, 1u) * 4;
+  unsigned w = std::max(width >> drop, 1u), h = std::max(height >> drop, 1u);
+  unsigned count = levels - drop;
+
+  std::vector<uint8_t> small;
+  for (unsigned rest = shift - drop; rest > 0; --rest) {
+    const unsigned nw = std::max(w / 2, 1u), nh = std::max(h / 2, 1u);
+    std::vector<uint8_t> next(size_t(nw) * nh * 4);
+    for (unsigned y = 0; y < nh; ++y)
+      for (unsigned x = 0; x < nw; ++x)
+        for (unsigned c = 0; c < 4; ++c) {
+          const unsigned x0 = std::min(x * 2, w - 1), x1 = std::min(x * 2 + 1, w - 1);
+          const unsigned y0 = std::min(y * 2, h - 1), y1 = std::min(y * 2 + 1, h - 1);
+          const unsigned sum = data[(size_t(y0) * w + x0) * 4 + c] + data[(size_t(y0) * w + x1) * 4 + c] +
+                               data[(size_t(y1) * w + x0) * 4 + c] + data[(size_t(y1) * w + x1) * 4 + c];
+          next[(size_t(y) * nw + x) * 4 + c] = uint8_t((sum + 2) / 4);
+        }
+    small = std::move(next);
+    data = small.data();
+    w = nw;
+    h = nh;
+    count = 1;
+  }
+
+  auto texture = gl::create_texture(w, h, count, gl::Format::RGBA8, label);
+  bytes = 0;
+  for (unsigned mip = 0; texture && mip < count; ++mip) {
+    const unsigned mw = std::max(w >> mip, 1u), mh = std::max(h >> mip, 1u);
+    gl::upload_texture(*texture, mip, 0, 0, mw, mh, data + bytes, mw * 4);
+    bytes += size_t(mw) * mh * 4;
+  }
+  return texture;
+}
+
 NativeTexturePatch s_patch = nullptr;
 
 // Budget resident texture storage separately from display/depth/offscreen
@@ -512,16 +563,20 @@ void bind(uint32_t unit, const NativeTextureSource& source, const NativeTextureS
       if (rep.has_value() && !rep->data.empty()) {
         try {
           make_room(rep->data.size());
-          texture = gl::create_texture(rep->width, rep->height, rep->mips, rep->format, "Native replacement texture");
-          if (texture) {
+          if (rep->format == gl::Format::RGBA8) {
+            texture = create_scaled_rgba(rep->data.data(), rep->width, rep->height, rep->mips, "Native replacement texture", allocated);
+          } else {
+            texture = gl::create_texture(rep->width, rep->height, rep->mips, rep->format, "Native replacement texture");
             size_t offset = 0;
-            for (unsigned mip = 0; mip < rep->mips; ++mip) {
+            for (unsigned mip = 0; texture && mip < rep->mips; ++mip) {
               const unsigned w = std::max(rep->width >> mip, 1u);
               const unsigned h = std::max(rep->height >> mip, 1u);
               gl::upload_texture(*texture, mip, 0, 0, w, h, rep->data.data() + offset, w * 4);
               offset += size_t(w) * h * 4;
             }
             allocated = rep->data.size();
+          }
+          if (texture) {
             usedReplacement = true;
           }
         } catch (const std::exception& e) {
@@ -549,14 +604,7 @@ void bind(uint32_t unit, const NativeTextureSource& source, const NativeTextureS
       if (s_patch)
         s_patch(source, converted.data.data());
 
-      texture = gl::create_texture(source.width, source.height, source.levels, converted.format, "Native producer texture");
-      size_t offset = 0;
-
-      for (unsigned mip = 0; mip < source.levels; ++mip) {
-        const unsigned w = std::max(source.width >> mip, 1u), h = std::max(source.height >> mip, 1u);
-        gl::upload_texture(*texture, mip, 0, 0, w, h, converted.data.data() + offset, w * 4);
-        offset += size_t(w) * h * 4;
-      }
+      texture = create_scaled_rgba(converted.data.data(), source.width, source.height, source.levels, "Native producer texture", allocated);
     }
   }
 

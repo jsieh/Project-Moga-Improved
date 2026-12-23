@@ -101,8 +101,8 @@ constexpr float kSkyEps = 2.0e-5f;
 constexpr float kFloorThreshold = 0.6f;
 
 struct State {
-  gl::ProgramPtr skyMask, lightReduce, rays, sssrTrace, compose, ssdl, bright, blur;
-  gl::TexturePtr sssrTarget, maskTarget, lightTarget, raysTarget, outTarget, ssdlTarget, bloomA, bloomB;
+  gl::ProgramPtr skyMask, lightReduce, rays, sssrTrace, compose, ssdl, bright, blur, upscale;
+  gl::TexturePtr sssrTarget, maskTarget, lightTarget, raysTarget, outTarget, ssdlTarget, bloomA, bloomB, upscaleTarget;
   uint32_t frame = 0;
   uint64_t stamp = 0;
   bool programsReady = false;
@@ -134,7 +134,7 @@ constexpr const char* kShaderDir = "";
 constexpr const char* kShaderLog = "";
 #endif
 constexpr const char* kShaderNames[] = {"SkyMask", "LightReduce", "Rays", "SssrTrace", "Compose",
-                                        "Ssdl",    "BloomBright", "Blur"};
+                                        "Ssdl",    "BloomBright", "Blur",  "Upscale"};
 
 std::string read_text(const std::string& path) {
   std::string text;
@@ -223,6 +223,7 @@ void ensure_programs(State& s) {
   s.ssdl = load_program("Ssdl", "Post FX SSDL", shaders::Ssdl, {{"tex0", 0}, {"depthTex", 1}});
   s.bright = load_program("BloomBright", "Post FX bloom bright", shaders::BloomBright, {{"tex0", 0}});
   s.blur = load_program("Blur", "Post FX bloom blur", shaders::Blur, {{"tex0", 0}});
+  s.upscale = load_program("Upscale", "Post FX upscale", shaders::Upscale, {{"tex0", 0}});
   s.programsReady = true;
 }
 
@@ -255,9 +256,7 @@ struct Restore {
   gl::OffscreenState state = gl::save_offscreen_state();
   ~Restore() { gl::restore_offscreen_state(state); }
 };
-} // namespace
-
-gl::TexturePtr apply_post_fx(const gl::TexturePtr& color) {
+gl::TexturePtr apply_effects(const gl::TexturePtr& color) {
   const int ssgr = s_ssgrLevel.load(std::memory_order_relaxed);
   const int sssr = s_sssrLevel.load(std::memory_order_relaxed);
 
@@ -276,14 +275,6 @@ gl::TexturePtr apply_post_fx(const gl::TexturePtr& color) {
     return color;
 
   State& s = state();
-  // Cek perubahan file shader kira-kira tiap 1-2 detik.
-  if (s.frame % 60u == 0) {
-    const uint64_t stamp = override_stamp();
-    if (stamp != s.stamp) {
-      s.stamp = stamp;
-      s.programsReady = false;
-    }
-  }
   ensure_programs(s);
   const gl::TexturePtr depth = depthTarget.texture;
   const uint32_t w = color->width, h = color->height;
@@ -416,6 +407,49 @@ gl::TexturePtr apply_post_fx(const gl::TexturePtr& color) {
   bind_linear(4, bloomTex ? bloomTex : color);
   gl::draw_fullscreen(composeProgram);
   return out;
+}
+
+constexpr uint32_t kUpscaleHeight = 720;
+
+gl::TexturePtr apply_upscale(const gl::TexturePtr& image) {
+  State& s = state();
+  static uint32_t tick = 0;
+  static bool enabled = false;
+
+  // Cek perubahan file shader kira-kira tiap 1-2 detik.
+  if (tick++ % 60u == 0) {
+    const uint64_t stamp = override_stamp();
+    if (stamp != s.stamp) {
+      s.stamp = stamp;
+      s.programsReady = false;
+    }
+    std::error_code ec;
+    enabled = *kShaderDir != '\0' && std::filesystem::exists(std::string(kShaderDir) + "Upscale.glsl", ec);
+  }
+
+  if (!enabled || !image || image->height == 0 || image->height >= kUpscaleHeight)
+    return image;
+
+  Restore restore;
+  ensure_programs(s);
+  const GLuint program = s.upscale->get();
+
+  if (!program)
+    return image;
+
+  const uint32_t width = image->width * kUpscaleHeight / image->height;
+  const auto out = ensure_target(s.upscaleTarget, width, kUpscaleHeight, "Post FX upscale");
+  begin_pass(out);
+  gl::use_program(program);
+  bind_linear(0, image);
+  gl::draw_fullscreen(program);
+  return out;
+}
+} // namespace
+
+gl::TexturePtr apply_post_fx(const gl::TexturePtr& color) {
+  // Efek dihitung di resolusi internal (murah di 1x), baru diperbesar.
+  return apply_upscale(apply_effects(color));
 }
 #endif
 } // namespace aurora::gfx

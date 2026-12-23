@@ -329,4 +329,29 @@ void main() {
   frag_color = vec4(c, 1.0);
 }
 )";
+// Display upscale to 720p, only used when MH3/shaders/Upscale.glsl exists.
+inline constexpr std::string_view Upscale = R"(
+uniform sampler2D tex0;
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+// Upscale ke 720p: bilinear + penajaman adaptif, hanya 5 sampel per piksel.
+const float TAJAM = 0.18;  // 0 = halus, maksimum sekitar 0.22
+
+void main() {
+  vec2 t = 1.0 / vec2(textureSize(tex0, 0));
+  vec3 c = texture(tex0, v_uv).rgb;
+  vec3 n = texture(tex0, v_uv - vec2(0.0, t.y)).rgb;
+  vec3 s = texture(tex0, v_uv + vec2(0.0, t.y)).rgb;
+  vec3 w = texture(tex0, v_uv - vec2(t.x, 0.0)).rgb;
+  vec3 e = texture(tex0, v_uv + vec2(t.x, 0.0)).rgb;
+  vec3 lo = min(c, min(min(n, s), min(w, e)));
+  vec3 hi = max(c, max(max(n, s), max(w, e)));
+  vec3 amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3(0.0001)), 0.0, 1.0));
+  vec3 k = -amp * TAJAM;
+  vec3 out_c = (c + (n + s + w + e) * k) / (1.0 + 4.0 * k);
+  frag_color = vec4(clamp(out_c, lo, hi), 1.0);
+}
+)";
+
 } // namespace aurora::gfx::post_fx::shaders
