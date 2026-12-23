@@ -710,15 +710,18 @@ void RenderNativeOverlay(GuestCall& call, uint32_t scratchBuf,
             DrawOptionsWindow(call, scratchBuf, kCatGfx[L], kGfxLabels[L], values, 7, sel,
                               kGfxDesc[L][sel], /*curPage=*/0, /*totalPages=*/2);
         } else {
-            static constexpr const char* kFxLabels[4] = { "SSSR", "SSGR", "SSDL", "SSBloom" };
+            static constexpr const char* kFxLabels[5] = { "SSSR", "SSGR", "SSDL", "SSBloom", "Texture Res" };
             static constexpr const char* kFxVals[4] = { "Off", "Low", "Medium", "High" };
-            static constexpr const char* kFxDesc[4] = { "Screen-space\nreflections.", "Screen-space\nlight rays.",
-                                                        "Screen-space\ndynamic lighting.", "Screen-space\nbloom." };
-            const char* fxValues[4] = { kFxVals[std::clamp(rctx.sssrLevel, 0, 3)],
+            static constexpr const char* kTexVals[6] = { "Full", "1/2", "1/4", "1/8", "1/16", "1/32" };
+            static constexpr const char* kFxDesc[5] = { "Screen-space\nreflections.", "Screen-space\nlight rays.",
+                                                        "Screen-space\ndynamic lighting.", "Screen-space\nbloom.",
+                                                        "Restart to\napply." };
+            const char* fxValues[5] = { kFxVals[std::clamp(rctx.sssrLevel, 0, 3)],
                                         kFxVals[std::clamp(rctx.ssgrLevel, 0, 3)],
                                         kFxVals[std::clamp(rctx.ssdlLevel, 0, 3)],
-                                        kFxVals[std::clamp(rctx.ssbloomLevel, 0, 3)] };
-            DrawOptionsWindow(call, scratchBuf, kCatGfx[L], kFxLabels, fxValues, 4, sel - 7,
+                                        kFxVals[std::clamp(rctx.ssbloomLevel, 0, 3)],
+                                        kTexVals[std::clamp(rctx.textureShift, 0, 5)] };
+            DrawOptionsWindow(call, scratchBuf, kCatGfx[L], kFxLabels, fxValues, 5, sel - 7,
                               kFxDesc[sel - 7], /*curPage=*/1, /*totalPages=*/2);
         }
         return;

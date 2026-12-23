@@ -75,6 +75,7 @@ extern "C" void aurora_set_ssgr_level(int level);
 extern "C" void aurora_set_sssr_level(int level);
 extern "C" void aurora_set_ssdl_level(int level);
 extern "C" void aurora_set_ssbloom_level(int level);
+extern "C" void aurora_set_texture_shift(int shift);
 
 extern "C" {
 int Gamepad_GetLayout();
@@ -3348,6 +3349,21 @@ private:
             DrawInteractiveButton(bx, curY + 74.0f * S, fChipW, btnH, S, fxLabels[i], (m_ssbloomLevel == i), [this, i]() {
                 m_ssbloomLevel = i;
                 aurora_set_ssbloom_level(i);
+                SaveSettings();
+            });
+        }
+        curY += c7H;
+
+        curY += gap;
+        const char* texLabels[] = { "Full", "1/2", "1/4", "1/8", "1/16", "1/32" };
+        DrawModernCard(x, curY, w, c7H, S, "Texture Resolution",
+                       Tr("Se aplica al reiniciar", "Applies after restart"));
+        float texW = (w - 48.0f * S - 5.0f * 8.0f * S) / 6.0f;
+        for (int i = 0; i < 6; ++i) {
+            float bx = x + 24.0f * S + float(i) * (texW + 8.0f * S);
+            DrawInteractiveButton(bx, curY + 74.0f * S, texW, btnH, S, texLabels[i], (m_textureShift == i), [this, i]() {
+                m_textureShift = i;
+                aurora_set_texture_shift(i);
                 SaveSettings();
             });
         }
@@ -6677,6 +6693,9 @@ private:
         aurora_set_ssbloom_level(m_ssbloomLevel);
         aurora_set_sssr_level(m_sssrLevel);
         aurora_set_ssgr_level(m_ssgrLevel);
+        int textureShift = 0;
+        if (fxIn >> textureShift) m_textureShift = std::clamp(textureShift, 0, 5);
+        aurora_set_texture_shift(m_textureShift);
 
         ApplyResolutionScale(m_resolutionIndex);
         if (m_fullscreen) {
@@ -6736,7 +6755,7 @@ private:
         }
 
         std::ofstream fxOut(dir + "/MH3UI.postfx", std::ios::trunc);
-        if (fxOut) fxOut << m_sssrLevel << ' ' << m_ssgrLevel << ' ' << m_ssdlLevel << ' ' << m_ssbloomLevel << '\n';
+        if (fxOut) fxOut << m_sssrLevel << ' ' << m_ssgrLevel << ' ' << m_ssdlLevel << ' ' << m_ssbloomLevel << ' ' << m_textureShift << '\n';
     }
 
     void SaveLanguage() {
@@ -7745,6 +7764,7 @@ private:
         ctx.ssgrLevel       = m_ssgrLevel;
         ctx.ssdlLevel       = m_ssdlLevel;
         ctx.ssbloomLevel    = m_ssbloomLevel;
+        ctx.textureShift    = m_textureShift;
 
         ctx.langChoice      = m_langChoice;
         ctx.damageNumbers   = m_damageNumbersEnabled;
@@ -7950,6 +7970,11 @@ private:
             case 10: // SSBloom (0..3)
                 m_ssbloomLevel = (m_ssbloomLevel + 4 + delta) % 4;
                 aurora_set_ssbloom_level(m_ssbloomLevel);
+                SaveSettings();
+                break;
+            case 11: // Texture Resolution (0..5), berlaku setelah restart
+                m_textureShift = (m_textureShift + 6 + delta) % 6;
+                aurora_set_texture_shift(m_textureShift);
                 SaveSettings();
                 break;
             default:
@@ -8381,7 +8406,7 @@ private:
             }
         } else if (m_portMenuMode == 2) {
             const int firstRow = (m_portGfxCursor < 7) ? 0 : 7;
-            const int rowCount = (firstRow == 0) ? 7 : 4;
+            const int rowCount = (firstRow == 0) ? 7 : 5;
             // Tap the page indicator to switch between page 1 and 2.
             if (st.optValBoxes[0].valid) {
                 const auto& box = st.optValBoxes[0];
@@ -9097,6 +9122,7 @@ private:
     int m_ssgrLevel = 0;
     int m_ssdlLevel = 0;
     int m_ssbloomLevel = 0;
+    int m_textureShift = 0;
     bool m_touchVisible = true;
     bool m_damageNumbersEnabled = false;
     bool m_targetCameraEnabled = false;
